@@ -50,6 +50,7 @@ typedef struct {
     gboolean holdsEncrypted;        // the box holds encrypted text Bilge just wrote
     gboolean settingText;           // Bilge is changing the box, not the user
     GdkContentProvider *copied;     // plain text Bilge put on the clipboard, or NULL
+    GtkCssProvider *colors;         // the light or dark colors, whichever fits
     guint clearTimer;
 } Bilge;
 
@@ -474,7 +475,7 @@ static void onAbout(GSimpleAction *action, GVariant *parameter, gpointer data) {
     gtk_about_dialog_set_license_type(d, GTK_LICENSE_MIT_X11);
     gtk_about_dialog_set_authors(d, authors);
     gtk_about_dialog_add_credit_section(d, "Built with", builtWith);
-    gtk_about_dialog_set_logo_icon_name(d, "dialog-password");
+    gtk_about_dialog_set_logo_icon_name(d, APP_ID);
     if (b->window) gtk_window_set_transient_for(GTK_WINDOW(about), GTK_WINDOW(b->window));
     gtk_window_set_modal(GTK_WINDOW(about), TRUE);
     gtk_window_present(GTK_WINDOW(about));
@@ -487,19 +488,70 @@ static void onQuit(GSimpleAction *action, GVariant *parameter, gpointer data) {
     if (b->window) gtk_window_close(GTK_WINDOW(b->window));
 }
 
-// Bilge's teal (the Android app's color) instead of GTK's blue.
 static const char *CSS =
-    "button.suggested-action:not(:disabled) { border-color: #004D40;"
-    "  background-image: linear-gradient(to top, #00625A 2px, #00695C); }\n"
-    "button.suggested-action:hover:not(:disabled) { border-color: #004D40;"
-    "  background-image: linear-gradient(to top, #00695C, #00796B 1px); }\n"
-    "button.suggested-action:active:not(:disabled) { border-color: #004D40; background-image: image(#00564C); }\n"
-    "entry:focus-within { outline-color: rgba(0, 105, 92, 0.5); }\n"
-    "entry.error:focus-within { outline-color: rgba(204, 0, 0, 0.5); }\n"
-    "textview > text > selection:focus-within { background-color: rgba(0, 105, 92, 0.3); }\n"
-    "label.success { color: #00897B; }\n"
     "textview.box { font-size: 1.1em; }\n"
-    ".placeholder { padding: 10px 13px; }\n";
+    ".placeholder { padding: 10px 13px; }\n"
+    "entry.error:focus-within { outline-color: rgba(204, 0, 0, 0.5); }\n";
+
+// The Android app's colors (Material 3 steel gray, the same on every
+// computer) instead of GTK's blue: Encrypt is filled with the main color,
+// Decrypt is the softer "tonal" one. One set for light windows, one for dark.
+static const char *COLORS_LIGHT =
+    "button.suggested-action:not(:disabled) { color: #FFFFFF; border-color: #47545C; background-image: image(#536068); }\n"
+    "button.suggested-action:hover:not(:disabled) { background-image: image(#5E6B73); }\n"
+    "button.suggested-action:active:not(:disabled) { background-image: image(#47545C); }\n"
+    "button.tonal:not(:disabled) { color: #40484C; border-color: #C9D1D6; background-image: image(#DCE4E9); }\n"
+    "button.tonal:hover:not(:disabled) { background-image: image(#D2DADF); }\n"
+    "button.tonal:active:not(:disabled) { background-image: image(#C6CED3); }\n"
+    "entry:focus-within:not(.error), button:focus-visible { outline-color: rgba(83, 96, 104, 0.5); }\n"
+    "text > selection:focus-within { background-color: rgba(83, 96, 104, 0.3); }\n"
+    "label.success { color: #536068; }\n";
+
+static const char *COLORS_DARK =
+    "button.suggested-action:not(:disabled) { color: #253239; border-color: #A9B8C0; background-image: image(#BAC9D1); }\n"
+    "button.suggested-action:hover:not(:disabled) { background-image: image(#C6D3DA); }\n"
+    "button.suggested-action:active:not(:disabled) { background-image: image(#A9B8C0); }\n"
+    "button.tonal:not(:disabled) { color: #DCE4E9; border-color: #4C5458; background-image: image(#40484C); }\n"
+    "button.tonal:hover:not(:disabled) { background-image: image(#4A5256); }\n"
+    "button.tonal:active:not(:disabled) { background-image: image(#363E42); }\n"
+    "entry:focus-within:not(.error), button:focus-visible { outline-color: rgba(186, 201, 209, 0.5); }\n"
+    "text > selection:focus-within { background-color: rgba(186, 201, 209, 0.3); }\n"
+    "label.success { color: #BAC9D1; }\n";
+
+static void loadCss(GtkCssProvider *provider, const char *css) {
+#if GTK_CHECK_VERSION(4, 12, 0)
+    gtk_css_provider_load_from_string(provider, css);
+#else
+    gtk_css_provider_load_from_data(provider, css, -1);
+#endif
+}
+
+// Whether GTK draws the window dark (the system's dark mode, or a dark theme).
+static gboolean drawnDark(void) {
+    GtkSettings *settings = gtk_settings_get_default();
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(settings), "gtk-interface-color-scheme")) {
+        int scheme = 0;                         // GTK 4.20 and later
+        g_object_get(settings, "gtk-interface-color-scheme", &scheme, NULL);
+        if (scheme == 2) return TRUE;           // GTK_INTERFACE_COLOR_SCHEME_DARK
+    }
+    gboolean dark = FALSE;
+    char *theme = NULL;
+    g_object_get(settings, "gtk-application-prefer-dark-theme", &dark, "gtk-theme-name", &theme, NULL);
+    const char *forced = g_getenv("GTK_THEME");
+    char *names = g_ascii_strdown(theme ? theme : "", -1);
+    char *forcedLower = g_ascii_strdown(forced ? forced : "", -1);
+    if (strstr(names, "dark") || strstr(forcedLower, "dark")) dark = TRUE;
+    g_free(names);
+    g_free(forcedLower);
+    g_free(theme);
+    return dark;
+}
+
+static void onThemeChanged(GtkSettings *settings, GParamSpec *pspec, Bilge *b) {
+    (void)settings;
+    (void)pspec;
+    loadCss(b->colors, drawnDark() ? COLORS_DARK : COLORS_LIGHT);
+}
 
 static GtkWidget *flatButton(const char *label, GCallback callback, Bilge *b) {
     GtkWidget *button = gtk_button_new_with_mnemonic(label);
@@ -545,15 +597,24 @@ static GtkWidget *field(const char *placeholder, Bilge *b) {
 }
 
 static void buildWindow(GtkApplication *app, Bilge *b) {
+    GdkDisplay *display = gdk_display_get_default();
     GtkCssProvider *css = gtk_css_provider_new();
-#if GTK_CHECK_VERSION(4, 12, 0)
-    gtk_css_provider_load_from_string(css, CSS);
-#else
-    gtk_css_provider_load_from_data(css, CSS, -1);
-#endif
-    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css),
+    loadCss(css, CSS);
+    gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(css),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
+    b->colors = gtk_css_provider_new();
+    onThemeChanged(NULL, NULL, b);
+    gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(b->colors),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    GtkSettings *settings = gtk_settings_get_for_display(display);
+    g_signal_connect(settings, "notify::gtk-application-prefer-dark-theme", G_CALLBACK(onThemeChanged), b);
+    g_signal_connect(settings, "notify::gtk-theme-name", G_CALLBACK(onThemeChanged), b);
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(settings), "gtk-interface-color-scheme"))
+        g_signal_connect(settings, "notify::gtk-interface-color-scheme", G_CALLBACK(onThemeChanged), b);
+
+    // The app icon (the Android app's B), built in from icons/ by build.sh.
+    gtk_window_set_default_icon_name(APP_ID);
 
     b->window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(b->window), "Bilge");
@@ -657,6 +718,7 @@ static void buildWindow(GtkApplication *app, Bilge *b) {
     b->encrypt = gtk_button_new_with_mnemonic("_Encrypt");
     b->decrypt = gtk_button_new_with_mnemonic("_Decrypt");
     gtk_widget_add_css_class(b->encrypt, "suggested-action");
+    gtk_widget_add_css_class(b->decrypt, "tonal");
     g_signal_connect(b->encrypt, "clicked", G_CALLBACK(onEncrypt), b);
     g_signal_connect(b->decrypt, "clicked", G_CALLBACK(onDecrypt), b);
     gtk_box_append(GTK_BOX(actions), b->encrypt);
