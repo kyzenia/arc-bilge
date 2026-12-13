@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Bilge's icon, built into the program by build.sh. GTK finds it by the
+     app ID (io.github.kyzenia.Bilge) under the app's /icons resource path. -->
+<gresources>
+  <gresource prefix="/io/github/kyzenia/Bilge/icons">
+    <file alias="16x16/apps/io.github.kyzenia.Bilge.png">bilge-16.png</file>
+    <file alias="24x24/apps/io.github.kyzenia.Bilge.png">bilge-24.png</file>
+    <file alias="32x32/apps/io.github.kyzenia.Bilge.png">bilge-32.png</file>
+    <file alias="48x48/apps/io.github.kyzenia.Bilge.png">bilge-48.png</file>
+    <file alias="64x64/apps/io.github.kyzenia.Bilge.png">bilge-64.png</file>
+    <file alias="128x128/apps/io.github.kyzenia.Bilge.png">bilge-128.png</file>
+    <file alias="256x256/apps/io.github.kyzenia.Bilge.png">bilge-256.png</file>
+  </gresource>
+</gresources>

@@ -1,0 +1,82 @@
+# Makes Bilge's desktop icons: python3 icons/make_icons.py (needs Pillow).
+# The same icon as the Android app: a white capital B on a black rounded
+# square. The B is the Android app's outline, drawn from Liberation Serif
+# (SIL Open Font License), the free twin of Times New Roman.
+import os, re
+from PIL import Image, ImageChops, ImageDraw
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+VIEW = 72        # the outline below uses a 72 x 72 grid, like the Android icon
+RADIUS = 14      # corner radius on that grid
+B = ("M43.9 26.69Q43.9 23.4 41.84 21.9Q39.78 20.41 35.16 20.41H29.63V33.96H35.48Q39.81 33.96 41.85 32.24"
+     "Q43.9 30.53 43.9 26.69ZM46.6 43.63Q46.6 39.86 44.08 38.11Q41.57 36.36 36.04 36.36H29.63V51.43"
+     "Q33.31 51.59 37.48 51.59Q42.05 51.59 44.33 49.66Q46.6 47.72 46.6 43.63ZM19.87 53.84V52.42"
+     "L24.47 51.7V20.11L19.87 19.42V18H36.25Q43.07 18 46.22 20.02Q49.38 22.04 49.38 26.42"
+     "Q49.38 29.57 47.44 31.79Q45.5 34.01 42 34.76Q46.84 35.27 49.48 37.58Q52.13 39.89 52.13 43.52"
+     "Q52.13 48.68 48.56 51.34Q44.99 54 38.15 54L26.71 53.84Z")
+SIZES = [16, 24, 32, 48, 64, 128, 256]
+
+
+def outlines(path):
+    """The closed outlines of an SVG path made of M, L, H, V, Q and Z."""
+    tokens = re.findall(r"[MLHVQZ]|-?\d*\.?\d+", path)
+    shapes, points, i, x, y, cmd = [], [], 0, 0.0, 0.0, None
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+            if cmd == "Z":
+                shapes.append(points)
+                points = []
+                continue
+        num = lambda k: float(tokens[i + k])
+        if cmd in "ML":
+            x, y = num(0), num(1)
+            points.append((x, y))
+            i += 2
+        elif cmd == "H":
+            x = num(0)
+            points.append((x, y))
+            i += 1
+        elif cmd == "V":
+            y = num(0)
+            points.append((x, y))
+            i += 1
+        elif cmd == "Q":
+            cx, cy, ex, ey = num(0), num(1), num(2), num(3)
+            for s in range(1, 17):
+                t = s / 16
+                points.append(((1 - t) ** 2 * x + 2 * (1 - t) * t * cx + t * t * ex,
+                               (1 - t) ** 2 * y + 2 * (1 - t) * t * cy + t * t * ey))
+            x, y = ex, ey
+            i += 4
+    return shapes
+
+
+def icon(size):
+    big = max(size * 16, 1024)                  # draw large, then shrink for smooth edges
+    k = big / VIEW
+    square = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(square).rounded_rectangle((0, 0, big - 1, big - 1), RADIUS * k, fill=255)
+    letter = Image.new("1", (big, big), 0)
+    for shape in outlines(B):                   # even-odd fill: the holes of the B stay open
+        part = Image.new("1", (big, big), 0)
+        ImageDraw.Draw(part).polygon([(px * k, py * k) for px, py in shape], fill=1)
+        letter = ImageChops.logical_xor(letter, part)
+    black = Image.new("RGBA", (big, big), (0, 0, 0, 255))
+    white = Image.new("RGBA", (big, big), (255, 255, 255, 255))
+    img = Image.composite(white, black, letter.convert("L"))
+    img.putalpha(square)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+images = {s: icon(s) for s in SIZES}
+for s, img in images.items():
+    img.save(os.path.join(HERE, "bilge-%d.png" % s))
+images[256].save(os.path.join(HERE, "bilge.ico"), sizes=[(s, s) for s in SIZES],
+                 append_images=[images[s] for s in SIZES[:-1]])
+with open(os.path.join(HERE, "bilge.svg"), "w") as f:
+    f.write('<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 72 72">\n'
+            '<rect width="72" height="72" rx="%d" fill="#000000"/>\n'
+            '<path fill="#FFFFFF" fill-rule="evenodd" d="%s"/>\n</svg>\n' % (RADIUS, B))
+print("made", ", ".join("bilge-%d.png" % s for s in SIZES), "bilge.ico and bilge.svg")
