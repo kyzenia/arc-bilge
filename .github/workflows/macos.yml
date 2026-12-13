@@ -72,6 +72,11 @@ jobs:
           done
           echo "The Mac app gives the README's encrypted line."
 
+      - name: Show crash reports
+        if: failure()
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/Bilge*; do [ -e "$f" ] && head -c 20000 "$f"; done; true
+
       - name: Build the app
         run: sh build-mac.sh
 

@@ -966,6 +966,7 @@ static NSTextField *label(NSString *text) {
 }
 
 - (void)uiTest {
+    setvbuf(stdout, NULL, _IOLBF, 0);
     NSDictionary *env = NSProcessInfo.processInfo.environment;
     NSString *seed = env[@"BILGE_UI_TEST_SEED"], *key = env[@"BILGE_UI_TEST_KEY"];
     NSString *plain = env[@"BILGE_UI_TEST_TEXT"];
