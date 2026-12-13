@@ -17,7 +17,7 @@ A small app that encrypts and decrypts text with a seed and a key, on Linux, Win
 Everything is on this repository's Releases page.
 
 - **Windows (10 or 11):** `bilge-windows-x86_64.exe`. It's a single file: save it anywhere and run it. Nothing gets installed and it needs no other files. Windows may show a SmartScreen warning because the program is unsigned: choose "More info", then "Run anyway".
-- **Linux:** `bilge-linux-x86_64`. It needs GTK 4, which most desktops already have (otherwise: `sudo apt install libgtk-4-1` or `sudo dnf install gtk4`). Make it executable with `chmod +x bilge-linux-x86_64`, then run it. It was built on Ubuntu 24.04, so on older systems, build it from source instead.
+- **Linux:** `bilge-linux-x86_64`. It needs GTK 4, which most desktops already have (otherwise: `sudo apt install libgtk-4-1` or `sudo dnf install gtk4`). Make it executable with `chmod +x bilge-linux-x86_64`, then run it. To add Bilge to your app menu (with its icon in the dock), open its menu (☰) and choose **Add to App Menu**, or run `./bilge-linux-x86_64 --install`. That copies it to `~/.local/bin/bilge` and adds a menu entry and icons in `~/.local/share`, for you only; afterwards you can delete the downloaded file. **Remove from App Menu** (or `bilge --uninstall`) takes it all away again. It was built on Ubuntu 24.04, so on older systems, build it from source instead.
 - **macOS:** `bilge-macos.zip`. Open it to get `Bilge.app`, and move that to your Applications folder. It runs on macOS 11 (Big Sur) or newer, on Apple silicon and Intel Macs. See [Opening Bilge on a Mac](#opening-bilge-on-a-mac) below: macOS asks you to allow it once.
 - **Android:** `bilge-android.apk`. See [android/README.md](android/README.md).
 
