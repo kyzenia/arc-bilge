@@ -1,0 +1,38 @@
+// What goes inside bilge.exe besides the code: the icon, the manifest and
+// the version details Windows shows in the file's properties. build.sh sets
+// BILGE_RC_VERSION and BILGE_RC_VERSION_STR from BILGE_VERSION in bilge_core.h.
+#include <winver.h>
+
+#ifndef BILGE_RC_VERSION
+#define BILGE_RC_VERSION 0,0,0,0
+#define BILGE_RC_VERSION_STR "dev"
+#endif
+
+1 ICON "icons/bilge.ico"
+1 24 "bilge_win.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION BILGE_RC_VERSION
+PRODUCTVERSION BILGE_RC_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "kyzenia"
+            VALUE "FileDescription", "Bilge"
+            VALUE "FileVersion", BILGE_RC_VERSION_STR
+            VALUE "InternalName", "bilge"
+            VALUE "LegalCopyright", "Copyright (c) 2026 kyzenia. MIT License."
+            VALUE "OriginalFilename", "bilge.exe"
+            VALUE "ProductName", "Bilge"
+            VALUE "ProductVersion", BILGE_RC_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

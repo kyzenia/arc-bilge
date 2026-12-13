@@ -890,7 +890,9 @@ static NSTextField *label(NSString *text) {
     [page addSubview:self.status];
 
     // Extra height goes to the text box, not to the line of news.
-    [scroller setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    NSLayoutConstraint *tall = [scroller.heightAnchor constraintEqualToConstant:4000];
+    tall.priority = 200;    // as tall as the window allows, but never resizes the window
+    tall.active = YES;
     for (NSView *v in @[self.status, grid, tools, actions])
         [v setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
 
