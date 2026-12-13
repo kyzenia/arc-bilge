@@ -494,6 +494,25 @@ static gboolean menuEntryExists(void) {
     return exists;
 }
 
+// Whether the file at path is a copy of this app (any version): it has the
+// app ID inside. Another program called "bilge" in ~/.local/bin (the old
+// command-line Bilge, say) is never replaced or deleted.
+static gboolean isOurs(const char *path) {
+    char *bytes = NULL;
+    gsize len = 0;
+    if (!g_file_get_contents(path, &bytes, &len, NULL)) return FALSE;
+    static const char id[] = APP_ID;
+    const size_t n = sizeof(id) - 1;
+    gboolean found = FALSE;
+    for (const char *p = bytes; !found && len >= n && (gsize)(p - bytes) <= len - n; p++) {
+        p = memchr(p, id[0], len - n + 1 - (gsize)(p - bytes));
+        if (!p) break;
+        found = memcmp(p, id, n) == 0;
+    }
+    g_free(bytes);
+    return found;
+}
+
 // A path as a desktop entry's Exec line wants it: in double quotes, with ",
 // `, $ and \ escaped by a backslash, that backslash escaped once more for
 // the file, and % doubled.
@@ -544,16 +563,34 @@ static char *installForMe(char **where) {
     char *target = binPath(), *desktop = desktopPath();
     *where = g_strdup(target);
 
+    // The menu entry can't hold a path with a line break or other control
+    // character in it.
+    for (const char *p = target; *p; p++) {
+        if ((unsigned char)*p < 0x20 || *p == 0x7f) {
+            g_set_error(&error, G_FILE_ERROR, G_FILE_ERROR_INVAL, "your home folder's path has a control character in it");
+            goto failed;
+        }
+    }
+
     // 1. The program itself, unless this already is that copy.
     char *self = g_file_read_link("/proc/self/exe", &error);
     if (!self) goto failed;
     char *realTarget = realpath(target, NULL);
     gboolean same = realTarget && strcmp(realTarget, self) == 0;
     free(realTarget);
+    GStatBuf st;
+    if (!same && g_lstat(target, &st) == 0 && !isOurs(target)) {
+        g_set_error(&error, G_FILE_ERROR, G_FILE_ERROR_EXIST,
+                    "%s is another program, not Bilge. Move or rename it first", target);
+        g_free(self);
+        goto failed;
+    }
     if (!same) {
         char *bytes = NULL;
         gsize len = 0;
-        gboolean ok = g_file_get_contents(self, &bytes, &len, &error) &&
+        // Read through /proc/self/exe itself: that works even if the file
+        // this was started from has been moved, replaced or deleted since.
+        gboolean ok = g_file_get_contents("/proc/self/exe", &bytes, &len, &error) &&
                       writeFile(target, bytes, len, 0755, &error);
         g_free(bytes);
         if (!ok) {
@@ -639,7 +676,13 @@ static char *uninstallForMe(void) {
         g_free(path);
     }
     path = binPath();
-    removeIfThere(path, problems);
+    GStatBuf st;
+    if (g_lstat(path, &st) == 0 && !isOurs(path)) {
+        if (problems->len) g_string_append(problems, "; ");
+        g_string_append_printf(problems, "%s was left alone: it's another program, not Bilge", path);
+    } else {
+        removeIfThere(path, problems);
+    }
     g_free(path);
     char *apps = g_build_filename(g_get_user_data_dir(), "applications", NULL);
     refresh("update-desktop-database", apps);
