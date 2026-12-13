@@ -894,6 +894,10 @@ static NSTextField *label(NSString *text) {
     for (NSView *v in @[self.status, grid, tools, actions])
         [v setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
 
+    NSLayoutConstraint *snug = [self.status.heightAnchor constraintEqualToConstant:36];
+    snug.priority = NSLayoutPriorityDefaultLow + 1;    // grows only for a long message
+    snug.active = YES;
+
     const CGFloat m = 18;
     [NSLayoutConstraint activateConstraints:@[
         [scroller.topAnchor constraintEqualToAnchor:page.topAnchor constant:m],
