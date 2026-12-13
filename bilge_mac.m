@@ -327,7 +327,7 @@ static void quiet(NSTextView *view) {
 @property(nonatomic, strong) HintLabel *placeholder;
 @property(nonatomic, strong) SecretField *seed, *key;
 @property(nonatomic, strong) NSTextField *seedLabel, *keyLabel;
-@property(nonatomic, strong) NSButton *paste, *copyButton, *clear;
+@property(nonatomic, strong) NSButton *paste, *copier, *clear;
 @property(nonatomic, strong) FilledButton *encrypt, *decrypt;
 @property(nonatomic, strong) NSProgressIndicator *spinner;
 @property(nonatomic, strong) NSTextField *status;
@@ -426,7 +426,7 @@ static NSRange unitsOf(NSString *s, size_t offset, size_t count) {
 - (void)setBusy:(BOOL)on {
     self.busy = on;
     if (on) [self.window makeFirstResponder:self.box];   // not a field that's about to be disabled
-    for (NSButton *b in @[self.paste, self.copyButton, self.clear, self.encrypt, self.decrypt]) b.enabled = !on;
+    for (NSButton *b in @[self.paste, self.copier, self.clear, self.encrypt, self.decrypt]) b.enabled = !on;
     self.seed.enabled = !on;
     self.key.enabled = !on;
     self.box.editable = !on;
@@ -843,9 +843,9 @@ static NSTextField *label(NSString *text) {
 
     // Paste, Copy, Clear under the box.
     self.paste = flatButton(@"Paste", self, @selector(onPaste:));
-    self.copyButton = flatButton(@"Copy", self, @selector(onCopy:));
+    self.copier = flatButton(@"Copy", self, @selector(onCopy:));
     self.clear = flatButton(@"Clear", self, @selector(onClear:));
-    NSStackView *tools = [NSStackView stackViewWithViews:@[self.paste, self.copyButton, self.clear]];
+    NSStackView *tools = [NSStackView stackViewWithViews:@[self.paste, self.copier, self.clear]];
     tools.spacing = 6;
     tools.translatesAutoresizingMaskIntoConstraints = NO;
     [page addSubview:tools];
