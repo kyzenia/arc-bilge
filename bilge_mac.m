@@ -889,6 +889,11 @@ static NSTextField *label(NSString *text) {
     [page addSubview:self.spinner];
     [page addSubview:self.status];
 
+    // Extra height goes to the text box, not to the line of news.
+    [scroller setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    for (NSView *v in @[self.status, grid, tools, actions])
+        [v setContentHuggingPriority:NSLayoutPriorityDefaultHigh forOrientation:NSLayoutConstraintOrientationVertical];
+
     const CGFloat m = 18;
     [NSLayoutConstraint activateConstraints:@[
         [scroller.topAnchor constraintEqualToAnchor:page.topAnchor constant:m],
