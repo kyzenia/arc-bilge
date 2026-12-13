@@ -423,7 +423,7 @@ static NSRange unitsOf(NSString *s, size_t offset, size_t count) {
     if (f == self.key.secure || f == self.key.plain) self.keyLabel.textColor = NSColor.labelColor;
 }
 
-- (void)setBusy:(BOOL)on {
+- (void)showBusy:(BOOL)on {
     self.busy = on;
     if (on) [self.window makeFirstResponder:self.box];   // not a field that's about to be disabled
     for (NSButton *b in @[self.paste, self.copier, self.clear, self.encrypt, self.decrypt]) b.enabled = !on;
@@ -572,7 +572,7 @@ static NSRange unitsOf(NSString *s, size_t offset, size_t count) {
         return;
     }
 
-    [self setBusy:YES];
+    [self showBusy:YES];
     [self say:NOTE text:decrypt ? @"Decrypting…" : @"Encrypting…"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         char *out = NULL;
@@ -592,7 +592,7 @@ static NSRange unitsOf(NSString *s, size_t offset, size_t count) {
 
 // Back on the window's thread.
 - (void)done:(BilgeResult)result decrypt:(int)decrypt out:(const char *)out err:(BilgeError)e {
-    [self setBusy:NO];
+    [self showBusy:NO];
     if (self.quitWhenDone) {
         [NSApp replyToApplicationShouldTerminate:YES];
         return;

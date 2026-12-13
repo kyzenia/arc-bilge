@@ -75,7 +75,10 @@ jobs:
       - name: Show crash reports
         if: failure()
         run: |
-          for f in ~/Library/Logs/DiagnosticReports/Bilge*; do [ -e "$f" ] && head -c 20000 "$f"; done; true
+          for f in ~/Library/Logs/DiagnosticReports/Bilge*; do [ -e "$f" ] && head -c 20000 "$f"; done
+          # Run it once more under the debugger, for a backtrace.
+          BILGE_UI_TEST_SEED=1 BILGE_UI_TEST_KEY=1 BILGE_UI_TEST_TEXT=x BILGE_UI_TEST_DIR=. perl -e 'alarm 120; exec @ARGV' \
+            lldb --batch -o run -k 'bt 40' -k quit -- build/test/Bilge.app/Contents/MacOS/Bilge || true
 
       - name: Build the app
         run: sh build-mac.sh
