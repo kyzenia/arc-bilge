@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A white capital B, drawn from Liberation Serif (SIL Open Font License),
+     the free twin of Times New Roman. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M62.34 44.17Q62.34 40.7 60.16 39.12Q57.99 37.54 53.11 37.54H47.27V51.84H53.45Q58.02 51.84 60.18 50.04Q62.34 48.23 62.34 44.17ZM65.19 62.05Q65.19 58.08 62.53 56.23Q59.88 54.38 54.04 54.38H47.27V70.29Q51.16 70.46 55.57 70.46Q60.39 70.46 62.79 68.42Q65.19 66.37 65.19 62.05ZM36.97 72.83V71.34L41.83 70.57V37.23L36.97 36.5V35H54.27Q61.46 35 64.79 37.13Q68.12 39.26 68.12 43.89Q68.12 47.22 66.07 49.56Q64.03 51.9 60.33 52.69Q65.44 53.22 68.23 55.66Q71.03 58.1 71.03 61.94Q71.03 67.39 67.26 70.19Q63.49 73 56.27 73L44.2 72.83Z" />
+</vector>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App icon for Android 7 to 7.1. Newer versions use drawable-anydpi-v26. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="72" android:viewportHeight="72">
+    <path android:fillColor="#000000" android:pathData="M14,0 h44 a14,14 0 0 1 14,14 v44 a14,14 0 0 1 -14,14 h-44 a14,14 0 0 1 -14,-14 v-44 a14,14 0 0 1 14,-14 z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M43.9 26.69Q43.9 23.4 41.84 21.9Q39.78 20.41 35.16 20.41H29.63V33.96H35.48Q39.81 33.96 41.85 32.24Q43.9 30.53 43.9 26.69ZM46.6 43.63Q46.6 39.86 44.08 38.11Q41.57 36.36 36.04 36.36H29.63V51.43Q33.31 51.59 37.48 51.59Q42.05 51.59 44.33 49.66Q46.6 47.72 46.6 43.63ZM19.87 53.84V52.42L24.47 51.7V20.11L19.87 19.42V18H36.25Q43.07 18 46.22 20.02Q49.38 22.04 49.38 26.42Q49.38 29.57 47.44 31.79Q45.5 34.01 42 34.76Q46.84 35.27 49.48 37.58Q52.13 39.89 52.13 43.52Q52.13 48.68 48.56 51.34Q44.99 54 38.15 54L26.71 53.84Z" />
+</vector>
