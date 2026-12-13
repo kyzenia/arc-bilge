@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bilge</string>
+    <string name="text_hint">Paste or type your text here</string>
+    <string name="seed">Seed</string>
+    <string name="seed_placeholder">A whole number</string>
+    <string name="key">Key</string>
+    <string name="key_placeholder">Like 987.1.242</string>
+    <string name="paste">Paste</string>
+    <string name="copy">Copy</string>
+    <string name="clear">Clear</string>
+    <string name="encrypt">Encrypt</string>
+    <string name="decrypt">Decrypt</string>
+
+    <string name="done_encrypt">Encrypted</string>
+    <string name="done_decrypt">Decrypted</string>
+    <string name="copied">Copied</string>
+    <string name="nothing_to_paste">There\'s no text to paste</string>
+    <string name="nothing_to_copy">There\'s no text to copy</string>
+    <string name="verb_encrypt">encrypt</string>
+    <string name="verb_decrypt">decrypt</string>
+
+    <string name="error_seed">A whole number of up to 4,000 digits, with an optional minus sign</string>
+    <string name="error_key">Numbers with single dots between them, like 987.1.242 (up to 256 numbers of up to 18 digits)</string>
+    <string name="error_utf8">Couldn\'t %1$s your text: it isn\'t valid text.</string>
+    <string name="error_char">Couldn\'t encrypt: Bilge doesn\'t support the character %1$s at line %2$d, column %3$d.</string>
+    <string name="error_not_packed">Couldn\'t decrypt: %1$s at line %2$d, column %3$d is a character Bilge never writes. Was the text changed while copying, or isn\'t it encrypted yet?</string>
+    <string name="error_damaged">Couldn\'t decrypt: the text is damaged at line %1$d, column %2$d (a ※ there should be followed by another character).</string>
+    <string name="error_memory">Not enough free memory. Bilge needs about 300 MB. Close some apps and try again.</string>
+    <string name="error_internal">Something went wrong: %1$s</string>
+</resources>

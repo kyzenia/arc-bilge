@@ -1,0 +1,7 @@
+.vscode
+# build output (leading slash: only at the top, so android/.../bilge/ stays in)
+/bilge
+/bilge-linux-x86_64
+/build/
+/dist/
+*.exe

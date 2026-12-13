@@ -1,0 +1,728 @@
+// bilge_gui.c
+// https://github.com/kyzenia
+//
+// Bilge's window, made with GTK 4. The cipher itself is in bilge_core.c; this
+// file only puts a face on it:
+//   - one text box, with Paste, Copy and Clear
+//   - seed and key fields that hide what you type (the eye button shows it)
+//   - Encrypt and Decrypt, which run on a worker thread so the window keeps
+//     responding during the half second Argon2id takes
+//
+// Safety choices:
+//   - Nothing is written to disk and nothing goes over the network.
+//   - The seed and key fields keep their text in memory that GTK wipes, and
+//     it can't be copied out of them while it's hidden.
+//   - No undo history and no emoji picker (it saves the emoji you pick), and
+//     selecting text in the box doesn't offer it to other apps (the
+//     "middle-click paste" selection on Linux).
+//   - Plain text copied from Bilge (or a seed or key, once shown) is cleared
+//     from the clipboard after 30 seconds, and when Bilge closes, unless
+//     something else was copied since.
+//     It's also marked so that clipboard history tools that honor the mark
+//     skip it. Encrypted text is left alone: it's meant to be shared.
+//   - Every copy of the text, seed and key that Bilge itself makes is wiped
+//     before it's freed. (GTK's own copies inside the text box can't be.)
+//   - Error messages never depend on whether the seed or key is right.
+
+#include <gtk/gtk.h>
+#include <stdarg.h>
+#include <string.h>
+
+#include "bilge_core.h"
+
+#define APP_ID "io.github.kyzenia.Bilge"
+#define CLEAR_SECONDS 30
+
+#define SEED_HELP "The seed must be a whole number of up to 4,000 digits, with an optional minus sign."
+#define KEY_HELP "The key must be numbers with single dots between them, like 987.1.242 " \
+                 "(up to 256 numbers of up to 18 digits)."
+
+typedef struct {
+    GtkWidget *window;
+    GtkTextView *view;
+    GtkTextBuffer *buffer;
+    GtkWidget *placeholder;
+    GtkWidget *seed, *key;
+    GtkWidget *paste, *copy, *clear, *encrypt, *decrypt;
+    GtkWidget *spinner, *status;
+    BilgeResult ready;              // what bilge_init() said
+    gboolean busy, closeWhenDone;
+    gboolean holdsEncrypted;        // the box holds encrypted text Bilge just wrote
+    gboolean settingText;           // Bilge is changing the box, not the user
+    GdkContentProvider *copied;     // plain text Bilge put on the clipboard, or NULL
+    guint clearTimer;
+} Bilge;
+
+// One Encrypt or Decrypt, handed to the worker thread.
+typedef struct {
+    char *text, *seed, *key;        // copies, wiped by jobFree()
+    size_t len;
+    int decrypt;
+    BilgeResult result;
+    BilgeError err;
+    char *out;
+    size_t outLen;
+} Job;
+
+static void wipeFree(char *s) {
+    if (!s) return;
+    bilge_wipe(s, strlen(s));
+    g_free(s);
+}
+
+/* ---------- small helpers ---------- */
+
+typedef enum { NOTE, GOOD, BAD } Tone;
+
+static void status(Bilge *b, Tone tone, const char *format, ...) G_GNUC_PRINTF(3, 4);
+static void status(Bilge *b, Tone tone, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    char *message = g_strdup_vprintf(format, args);
+    va_end(args);
+    gtk_label_set_text(GTK_LABEL(b->status), message);
+    g_free(message);
+    gtk_widget_remove_css_class(b->status, "error");
+    gtk_widget_remove_css_class(b->status, "success");
+    gtk_widget_remove_css_class(b->status, "dim-label");
+    gtk_widget_add_css_class(b->status, tone == BAD ? "error" : tone == GOOD ? "success" : "dim-label");
+}
+
+// All the text in the box, as a new string.
+static char *boxText(Bilge *b) {
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(b->buffer, &start, &end);
+    return gtk_text_buffer_get_text(b->buffer, &start, &end, TRUE);
+}
+
+static void setBoxText(Bilge *b, const char *text, gboolean encrypted) {
+    b->settingText = TRUE;
+    gtk_text_buffer_set_text(b->buffer, text, -1);
+    b->settingText = FALSE;
+    b->holdsEncrypted = encrypted;
+    GtkTextIter start;
+    gtk_text_buffer_get_start_iter(b->buffer, &start);
+    gtk_text_buffer_place_cursor(b->buffer, &start);
+}
+
+static void onBoxChanged(GtkTextBuffer *buffer, Bilge *b) {
+    if (!b->settingText) b->holdsEncrypted = FALSE;
+    gtk_widget_set_visible(b->placeholder, gtk_text_buffer_get_char_count(buffer) == 0);
+}
+
+// Selects count characters of the box, starting offset characters in.
+static void pointAt(Bilge *b, size_t offset, int count) {
+    GtkTextIter start, end;
+    gtk_text_buffer_get_iter_at_offset(b->buffer, &start, offset > G_MAXINT ? G_MAXINT : (int)offset);
+    end = start;
+    gtk_text_iter_forward_chars(&end, count);
+    gtk_text_buffer_select_range(b->buffer, &start, &end);
+    gtk_text_view_scroll_to_iter(b->view, &start, 0.1, FALSE, 0, 0);
+    gtk_widget_grab_focus(GTK_WIDGET(b->view));
+}
+
+static void fieldError(Bilge *b, GtkWidget *field, const char *help) {
+    gtk_widget_add_css_class(field, "error");
+    gtk_widget_grab_focus(field);
+    status(b, BAD, "%s", help);
+}
+
+static void onFieldChanged(GtkEditable *field, Bilge *b) {
+    (void)b;
+    gtk_widget_remove_css_class(GTK_WIDGET(field), "error");
+}
+
+static void setBusy(Bilge *b, gboolean on) {
+    b->busy = on;
+    if (on) gtk_widget_grab_focus(GTK_WIDGET(b->view));   // not on a field that's about to be disabled
+    GtkWidget *widgets[] = {b->paste, b->copy, b->clear, b->encrypt, b->decrypt, b->seed, b->key};
+    for (size_t i = 0; i < G_N_ELEMENTS(widgets); i++) gtk_widget_set_sensitive(widgets[i], !on);
+    gtk_text_view_set_editable(b->view, !on);
+    gtk_widget_set_visible(b->spinner, on);
+    gtk_spinner_set_spinning(GTK_SPINNER(b->spinner), on);
+}
+
+/* ---------- the clipboard ---------- */
+
+static GdkClipboard *clipboardOf(Bilge *b) {
+    return gtk_widget_get_clipboard(b->window);
+}
+
+// Stops the timer and lets go of the last plain text copy, leaving the
+// clipboard as it is.
+static void forgetCopied(Bilge *b) {
+    if (b->clearTimer) {
+        g_source_remove(b->clearTimer);
+        b->clearTimer = 0;
+    }
+    g_clear_object(&b->copied);
+}
+
+// Clears plain text that Bilge copied, if it's still on the clipboard.
+static void clearCopied(Bilge *b) {
+    if (b->copied) {
+        GdkClipboard *clipboard = clipboardOf(b);
+        if (gdk_clipboard_get_content(clipboard) == b->copied) gdk_clipboard_set_content(clipboard, NULL);
+    }
+    forgetCopied(b);
+}
+
+static gboolean onClearTimer(gpointer data) {
+    Bilge *b = data;
+    b->clearTimer = 0;
+    gboolean ours = b->copied && gdk_clipboard_get_content(clipboardOf(b)) == b->copied;
+    clearCopied(b);
+    if (ours) status(b, NOTE, "Bilge cleared the copied text from the clipboard.");
+    return G_SOURCE_REMOVE;
+}
+
+// A clipboard entry that carries no text, only a mark for clipboard tools.
+static GdkContentProvider *mark(const char *type, const void *value, size_t size) {
+    GBytes *bytes = g_bytes_new_static(value, size);
+    GdkContentProvider *p = gdk_content_provider_new_for_bytes(type, bytes);
+    g_bytes_unref(bytes);
+    return p;
+}
+
+// Puts text on the clipboard. Encrypted text goes as it is; plain text gets
+// marks that ask clipboard history tools to skip it, and is cleared again
+// after CLEAR_SECONDS.
+static void putOnClipboard(Bilge *b, const char *text, gboolean encrypted) {
+    // The new copy replaces the old one in one step. (Emptying the clipboard
+    // first and filling it right after breaks the second copy on X11.)
+    forgetCopied(b);
+    GdkClipboard *clipboard = clipboardOf(b);
+    if (encrypted) {
+        gdk_clipboard_set_text(clipboard, text);
+        return;
+    }
+    static const guint32 no = 0;
+    GdkContentProvider *parts[] = {
+        gdk_content_provider_new_typed(G_TYPE_STRING, text),
+#ifdef G_OS_WIN32
+        // Windows: keep it out of clipboard history (Win+V) and cloud sync
+        mark("ExcludeClipboardContentFromMonitorProcessing", &no, sizeof(no)),
+        mark("CanIncludeInClipboardHistory", &no, sizeof(no)),
+        mark("CanUploadToCloudClipboard", &no, sizeof(no)),
+#else
+        // Linux: the mark password managers use. Tools that look for it
+        // (wl-paste --watch, so cliphist and the like) skip the copy. KDE's
+        // clipboard also reads the mark's value, which GTK 4 won't hand out
+        // (it only serves types with a "/"), so KDE may keep the copy.
+        mark("x-kde-passwordManagerHint", "secret", 6),
+#endif
+    };
+    (void)no;
+    b->copied = gdk_content_provider_new_union(parts, G_N_ELEMENTS(parts));
+    gdk_clipboard_set_content(clipboard, b->copied);
+    b->clearTimer = g_timeout_add_seconds(CLEAR_SECONDS, onClearTimer, b);
+}
+
+static void onCopy(GtkButton *button, Bilge *b) {
+    (void)button;
+    char *text = boxText(b);
+    if (*text == '\0') {
+        status(b, NOTE, "There's no text to copy.");
+    } else {
+        putOnClipboard(b, text, b->holdsEncrypted);
+        if (b->holdsEncrypted) status(b, NOTE, "Copied.");
+        else status(b, NOTE, "Copied. Bilge clears it from the clipboard in %d seconds.", CLEAR_SECONDS);
+    }
+    wipeFree(text);
+}
+
+// Ctrl+C, Ctrl+X and the right-click menu in the box come here too, so a
+// copied selection gets the same care as the Copy button.
+static void copySelection(Bilge *b, gboolean cut) {
+    GtkTextIter start, end;
+    if (!gtk_text_buffer_get_selection_bounds(b->buffer, &start, &end)) return;
+    char *text = gtk_text_buffer_get_text(b->buffer, &start, &end, TRUE);
+    putOnClipboard(b, text, b->holdsEncrypted);
+    if (!b->holdsEncrypted) status(b, NOTE, "Copied. Bilge clears it from the clipboard in %d seconds.", CLEAR_SECONDS);
+    wipeFree(text);
+    if (cut && gtk_text_view_get_editable(b->view)) gtk_text_buffer_delete_selection(b->buffer, TRUE, TRUE);
+}
+
+static void onViewCopy(GtkTextView *view, Bilge *b) {
+    g_signal_stop_emission_by_name(view, "copy-clipboard");
+    copySelection(b, FALSE);
+}
+
+static void onViewCut(GtkTextView *view, Bilge *b) {
+    g_signal_stop_emission_by_name(view, "cut-clipboard");
+    copySelection(b, TRUE);
+}
+
+// GTK offers selected text to other apps for middle-click pasting; not here.
+// (GTK registers that when the box is realized and takes it back when it's
+// unrealized, so it's put back, with nothing selected, just for that.)
+static void onViewRealize(GtkWidget *view, Bilge *b) {
+    gtk_text_buffer_remove_selection_clipboard(b->buffer, gtk_widget_get_primary_clipboard(view));
+}
+
+static void onViewUnrealize(GtkWidget *view, Bilge *b) {
+    GtkTextIter start;
+    gtk_text_buffer_get_start_iter(b->buffer, &start);
+    gtk_text_buffer_select_range(b->buffer, &start, &start);
+    gtk_text_buffer_add_selection_clipboard(b->buffer, gtk_widget_get_primary_clipboard(view));
+}
+
+static void onPasted(GObject *source, GAsyncResult *result, gpointer data) {
+    Bilge *b = data;
+    char *text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), result, NULL);
+    if (b->window && !b->busy) {
+        if (!text || *text == '\0') {
+            status(b, NOTE, "There's no text to paste.");
+        } else {
+            setBoxText(b, text, FALSE);
+            status(b, NOTE, "Pasted.");
+        }
+    }
+    wipeFree(text);
+}
+
+static void onPaste(GtkButton *button, Bilge *b) {
+    (void)button;
+    gdk_clipboard_read_text_async(clipboardOf(b), NULL, onPasted, b);
+}
+
+static void onClear(GtkButton *button, Bilge *b) {
+    (void)button;
+    setBoxText(b, "", FALSE);
+    status(b, NOTE, " ");
+    gtk_widget_grab_focus(GTK_WIDGET(b->view));
+}
+
+/* ---------- encrypting and decrypting ---------- */
+
+static void jobFree(gpointer data) {
+    Job *job = data;
+    if (job->text) {
+        bilge_wipe(job->text, job->len);
+        g_free(job->text);
+    }
+    wipeFree(job->seed);
+    wipeFree(job->key);
+    bilge_free(job->out);
+    bilge_wipe(job, sizeof(*job));
+    g_free(job);
+}
+
+// Runs on the worker thread.
+static void jobRun(GTask *task, gpointer source, gpointer data, GCancellable *cancellable) {
+    (void)source;
+    (void)cancellable;
+    Job *job = data;
+    job->result = bilge_crypt(job->text, job->len, job->seed, job->key, job->decrypt,
+                              &job->out, &job->outLen, &job->err);
+    g_task_return_boolean(task, TRUE);
+}
+
+// How a character is named in messages.
+static const char *nameOf(uint32_t cp, char buffer[16]) {
+    if (cp == ' ') return "a space";
+    if (cp == '\n' || cp == '\r') return "a line break";
+    if (cp == '\t') return "a tab";
+    g_snprintf(buffer, 16, "U+%04X", (unsigned)cp);
+    return buffer;
+}
+
+// Back on the window's thread.
+static void jobDone(GObject *source, GAsyncResult *result, gpointer data) {
+    (void)source;
+    Bilge *b = data;
+    Job *job = g_task_get_task_data(G_TASK(result));
+    setBusy(b, FALSE);
+    if (b->closeWhenDone) {
+        gtk_window_close(GTK_WINDOW(b->window));
+        return;
+    }
+
+    const BilgeError *e = &job->err;
+    char name[16];
+    switch (job->result) {
+    case BILGE_OK:
+        setBoxText(b, job->out, !job->decrypt);
+        status(b, GOOD, job->decrypt ? "Decrypted." : "Encrypted.");
+        break;
+    case BILGE_BAD_SEED:
+        fieldError(b, b->seed, SEED_HELP);
+        break;
+    case BILGE_BAD_KEY:
+        fieldError(b, b->key, KEY_HELP);
+        break;
+    case BILGE_BAD_UTF8:
+        status(b, BAD, "Couldn't %s your text: it isn't valid text.", job->decrypt ? "decrypt" : "encrypt");
+        break;
+    case BILGE_BAD_CHAR:
+        pointAt(b, e->offset, 1);
+        status(b, BAD, "Couldn't encrypt: Bilge doesn't support the character %s (selected, line %llu, column %llu).",
+               nameOf(e->badChar, name), e->line, e->column);
+        break;
+    case BILGE_NOT_PACKED:
+        pointAt(b, e->offset, 1);
+        status(b, BAD, "Couldn't decrypt: Bilge never writes %s (selected, line %llu, column %llu). "
+               "Was the text changed while copying, or isn't it encrypted yet?",
+               nameOf(e->badChar, name), e->line, e->column);
+        break;
+    case BILGE_DAMAGED:
+        pointAt(b, e->offset, 1);
+        status(b, BAD, "Couldn't decrypt: the text is damaged at line %llu, column %llu "
+               "(a ※ there should be followed by another character).", e->line, e->column);
+        break;
+    case BILGE_NO_MEMORY:
+        status(b, BAD, "Not enough free memory. Bilge needs about 300 MB. Close some apps and try again.");
+        break;
+    case BILGE_KDF_FAILED:
+        status(b, BAD, "Argon2id failed, so nothing was changed. Try again.");
+        break;
+    case BILGE_BROKEN_LISTS:
+        status(b, BAD, "Bilge's built-in character lists are broken. Please download Bilge again.");
+        break;
+    }
+}
+
+static void startJob(Bilge *b, int decrypt) {
+    if (b->busy) return;
+    if (b->ready != BILGE_OK) {
+        status(b, BAD, "Bilge's built-in character lists are broken. Please download Bilge again.");
+        return;
+    }
+    gtk_widget_remove_css_class(b->seed, "error");
+    gtk_widget_remove_css_class(b->key, "error");
+    const char *seed = gtk_editable_get_text(GTK_EDITABLE(b->seed));
+    const char *key = gtk_editable_get_text(GTK_EDITABLE(b->key));
+
+    // The same checks bilge_crypt() makes, but before the slow part.
+    if (bilge_check_seed(seed) != BILGE_OK) {
+        fieldError(b, b->seed, SEED_HELP);
+        return;
+    }
+    if (bilge_check_key(key) != BILGE_OK) {
+        fieldError(b, b->key, KEY_HELP);
+        return;
+    }
+
+    Job *job = g_new0(Job, 1);
+    job->text = boxText(b);
+    job->len = strlen(job->text);
+    if (job->len == 0) {
+        status(b, NOTE, "There's no text to %s.", decrypt ? "decrypt" : "encrypt");
+        jobFree(job);
+        return;
+    }
+    job->seed = g_strdup(seed);
+    job->key = g_strdup(key);
+    job->decrypt = decrypt;
+
+    setBusy(b, TRUE);
+    status(b, NOTE, decrypt ? "Decrypting…" : "Encrypting…");
+    GTask *task = g_task_new(NULL, NULL, jobDone, b);
+    g_task_set_task_data(task, job, jobFree);
+    g_task_run_in_thread(task, jobRun);
+    g_object_unref(task);
+}
+
+static void onEncrypt(GtkButton *button, Bilge *b) {
+    (void)button;
+    startJob(b, 0);
+}
+
+static void onDecrypt(GtkButton *button, Bilge *b) {
+    (void)button;
+    startJob(b, 1);
+}
+
+/* ---------- the window ---------- */
+
+static gboolean onCloseRequest(GtkWindow *window, Bilge *b) {
+    (void)window;
+    if (b->busy) {              // let the job finish, so its memory gets wiped
+        b->closeWhenDone = TRUE;
+        return TRUE;
+    }
+    clearCopied(b);             // copied plain text doesn't outlive Bilge
+    setBoxText(b, "", FALSE);
+    return FALSE;
+}
+
+static void onDestroy(GtkWidget *window, Bilge *b) {
+    (void)window;
+    b->window = NULL;
+}
+
+static void onAbout(GSimpleAction *action, GVariant *parameter, gpointer data) {
+    (void)action;
+    (void)parameter;
+    Bilge *b = data;
+    static const char *authors[] = {"kyzenia", NULL};
+    static const char *builtWith[] = {
+        "Argon2 reference code by Daniel Dinu, Dmitry Khovratovich, Jean-Philippe Aumasson "
+        "and Samuel Neves (CC0 / Apache 2.0)",
+        "xoshiro256** and splitmix64 by David Blackman and Sebastiano Vigna",
+        "GTK https://gtk.org",
+        NULL
+    };
+    GtkWidget *about = gtk_about_dialog_new();
+    GtkAboutDialog *d = GTK_ABOUT_DIALOG(about);
+    gtk_about_dialog_set_program_name(d, "Bilge");
+    gtk_about_dialog_set_version(d, BILGE_VERSION);
+    gtk_about_dialog_set_comments(d, "Text encryption with your own seed and key.\nNothing leaves your computer.");
+    gtk_about_dialog_set_website(d, "https://github.com/kyzenia/arc-bilge");
+    gtk_about_dialog_set_website_label(d, "Source code");
+    gtk_about_dialog_set_copyright(d, "© 2026 kyzenia");
+    gtk_about_dialog_set_license_type(d, GTK_LICENSE_MIT_X11);
+    gtk_about_dialog_set_authors(d, authors);
+    gtk_about_dialog_add_credit_section(d, "Built with", builtWith);
+    gtk_about_dialog_set_logo_icon_name(d, "dialog-password");
+    if (b->window) gtk_window_set_transient_for(GTK_WINDOW(about), GTK_WINDOW(b->window));
+    gtk_window_set_modal(GTK_WINDOW(about), TRUE);
+    gtk_window_present(GTK_WINDOW(about));
+}
+
+static void onQuit(GSimpleAction *action, GVariant *parameter, gpointer data) {
+    (void)action;
+    (void)parameter;
+    Bilge *b = data;
+    if (b->window) gtk_window_close(GTK_WINDOW(b->window));
+}
+
+// Bilge's teal (the Android app's color) instead of GTK's blue.
+static const char *CSS =
+    "button.suggested-action:not(:disabled) { border-color: #004D40;"
+    "  background-image: linear-gradient(to top, #00625A 2px, #00695C); }\n"
+    "button.suggested-action:hover:not(:disabled) { border-color: #004D40;"
+    "  background-image: linear-gradient(to top, #00695C, #00796B 1px); }\n"
+    "button.suggested-action:active:not(:disabled) { border-color: #004D40; background-image: image(#00564C); }\n"
+    "entry:focus-within { outline-color: rgba(0, 105, 92, 0.5); }\n"
+    "entry.error:focus-within { outline-color: rgba(204, 0, 0, 0.5); }\n"
+    "textview > text > selection:focus-within { background-color: rgba(0, 105, 92, 0.3); }\n"
+    "label.success { color: #00897B; }\n"
+    "textview.box { font-size: 1.1em; }\n"
+    ".placeholder { padding: 10px 13px; }\n";
+
+static GtkWidget *flatButton(const char *label, GCallback callback, Bilge *b) {
+    GtkWidget *button = gtk_button_new_with_mnemonic(label);
+    gtk_widget_add_css_class(button, "flat");
+    g_signal_connect(button, "clicked", callback, b);
+    return button;
+}
+
+// Copying from the seed or key field. While a field is hidden, GTK refuses
+// to copy it at all; once the eye button shows it, a copy gets the same care
+// as copied plain text.
+static void copyField(GtkText *text, Bilge *b, gboolean cut) {
+    if (!gtk_text_get_visibility(text)) return;          // hidden: GTK's own refusal runs
+    g_signal_stop_emission_by_name(text, cut ? "cut-clipboard" : "copy-clipboard");
+    int start, end;
+    if (!gtk_editable_get_selection_bounds(GTK_EDITABLE(text), &start, &end)) return;
+    char *chars = gtk_editable_get_chars(GTK_EDITABLE(text), start, end);
+    putOnClipboard(b, chars, FALSE);
+    status(b, NOTE, "Copied. Bilge clears it from the clipboard in %d seconds.", CLEAR_SECONDS);
+    wipeFree(chars);
+    if (cut && gtk_editable_get_editable(GTK_EDITABLE(text))) gtk_editable_delete_selection(GTK_EDITABLE(text));
+}
+
+static void onFieldCopy(GtkText *text, Bilge *b) { copyField(text, b, FALSE); }
+static void onFieldCut(GtkText *text, Bilge *b) { copyField(text, b, TRUE); }
+
+static GtkWidget *field(const char *placeholder, Bilge *b) {
+    GtkWidget *entry = gtk_password_entry_new();
+    gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(entry), TRUE);
+    g_object_set(entry, "placeholder-text", placeholder, NULL);
+    gtk_editable_set_enable_undo(GTK_EDITABLE(entry), FALSE);
+    gtk_widget_set_hexpand(entry, TRUE);
+    g_signal_connect(entry, "changed", G_CALLBACK(onFieldChanged), b);
+    GtkEditable *inner = gtk_editable_get_delegate(GTK_EDITABLE(entry));
+    if (GTK_IS_TEXT(inner)) {
+        GtkText *text = GTK_TEXT(inner);
+        // No emoji picker here either (it saves picked emoji to GTK's settings).
+        gtk_text_set_input_hints(text, gtk_text_get_input_hints(text) | GTK_INPUT_HINT_NO_EMOJI);
+        g_signal_connect(text, "copy-clipboard", G_CALLBACK(onFieldCopy), b);
+        g_signal_connect(text, "cut-clipboard", G_CALLBACK(onFieldCut), b);
+    }
+    return entry;
+}
+
+static void buildWindow(GtkApplication *app, Bilge *b) {
+    GtkCssProvider *css = gtk_css_provider_new();
+#if GTK_CHECK_VERSION(4, 12, 0)
+    gtk_css_provider_load_from_string(css, CSS);
+#else
+    gtk_css_provider_load_from_data(css, CSS, -1);
+#endif
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
+
+    b->window = gtk_application_window_new(app);
+    gtk_window_set_title(GTK_WINDOW(b->window), "Bilge");
+    gtk_window_set_default_size(GTK_WINDOW(b->window), 640, 620);
+    g_signal_connect(b->window, "close-request", G_CALLBACK(onCloseRequest), b);
+    g_signal_connect(b->window, "destroy", G_CALLBACK(onDestroy), b);
+
+    // Header bar with a menu: About and Quit.
+    GtkWidget *header = gtk_header_bar_new();
+    GMenu *menu = g_menu_new();
+    g_menu_append(menu, "About Bilge", "app.about");
+    g_menu_append(menu, "Quit", "app.quit");
+    GtkWidget *menuButton = gtk_menu_button_new();
+    gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(menuButton), "open-menu-symbolic");
+    gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(menuButton), G_MENU_MODEL(menu));
+    gtk_widget_set_tooltip_text(menuButton, "Menu");
+    g_object_unref(menu);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), menuButton);
+    gtk_window_set_titlebar(GTK_WINDOW(b->window), header);
+
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_margin_top(page, 18);
+    gtk_widget_set_margin_bottom(page, 18);
+    gtk_widget_set_margin_start(page, 18);
+    gtk_widget_set_margin_end(page, 18);
+    gtk_window_set_child(GTK_WINDOW(b->window), page);
+
+    // The text box, with a hint while it's empty.
+    b->view = GTK_TEXT_VIEW(gtk_text_view_new());
+    b->buffer = gtk_text_view_get_buffer(b->view);
+    gtk_text_buffer_set_enable_undo(b->buffer, FALSE);
+    gtk_text_view_set_wrap_mode(b->view, GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(b->view, 12);
+    gtk_text_view_set_right_margin(b->view, 12);
+    gtk_text_view_set_top_margin(b->view, 10);
+    gtk_text_view_set_bottom_margin(b->view, 10);
+    // No emoji picker: it would save the emoji you pick to GTK's settings.
+    gtk_text_view_set_input_hints(b->view, GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_PRIVATE |
+                                           GTK_INPUT_HINT_NO_EMOJI);
+    gtk_widget_add_css_class(GTK_WIDGET(b->view), "box");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(b->view), GTK_ACCESSIBLE_PROPERTY_LABEL, "Text", -1);
+    g_signal_connect(b->buffer, "changed", G_CALLBACK(onBoxChanged), b);
+    g_signal_connect(b->view, "copy-clipboard", G_CALLBACK(onViewCopy), b);
+    g_signal_connect(b->view, "cut-clipboard", G_CALLBACK(onViewCut), b);
+    g_signal_connect_after(b->view, "realize", G_CALLBACK(onViewRealize), b);
+    g_signal_connect(b->view, "unrealize", G_CALLBACK(onViewUnrealize), b);
+
+    GtkWidget *scroller = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(scroller), TRUE);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), GTK_WIDGET(b->view));
+    gtk_widget_set_vexpand(scroller, TRUE);
+    gtk_widget_set_size_request(scroller, -1, 180);
+
+    b->placeholder = gtk_label_new("Paste or type your text here");
+    gtk_widget_add_css_class(b->placeholder, "dim-label");
+    gtk_widget_add_css_class(b->placeholder, "placeholder");
+    gtk_widget_set_halign(b->placeholder, GTK_ALIGN_START);
+    gtk_widget_set_valign(b->placeholder, GTK_ALIGN_START);
+    gtk_widget_set_can_target(b->placeholder, FALSE);
+
+    GtkWidget *overlay = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), scroller);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), b->placeholder);
+    gtk_box_append(GTK_BOX(page), overlay);
+
+    // Paste, Copy, Clear under the box.
+    GtkWidget *tools = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_halign(tools, GTK_ALIGN_END);
+    b->paste = flatButton("_Paste", G_CALLBACK(onPaste), b);
+    b->copy = flatButton("_Copy", G_CALLBACK(onCopy), b);
+    b->clear = flatButton("C_lear", G_CALLBACK(onClear), b);
+    gtk_box_append(GTK_BOX(tools), b->paste);
+    gtk_box_append(GTK_BOX(tools), b->copy);
+    gtk_box_append(GTK_BOX(tools), b->clear);
+    gtk_box_append(GTK_BOX(page), tools);
+
+    // Seed and key.
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+    GtkWidget *seedLabel = gtk_label_new_with_mnemonic("_Seed");
+    GtkWidget *keyLabel = gtk_label_new_with_mnemonic("_Key");
+    gtk_widget_set_halign(seedLabel, GTK_ALIGN_END);
+    gtk_widget_set_halign(keyLabel, GTK_ALIGN_END);
+    b->seed = field("A whole number", b);
+    b->key = field("Like 987.1.242", b);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(seedLabel), b->seed);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(keyLabel), b->key);
+    gtk_accessible_update_relation(GTK_ACCESSIBLE(b->seed), GTK_ACCESSIBLE_RELATION_LABELLED_BY, seedLabel, NULL, -1);
+    gtk_accessible_update_relation(GTK_ACCESSIBLE(b->key), GTK_ACCESSIBLE_RELATION_LABELLED_BY, keyLabel, NULL, -1);
+    gtk_grid_attach(GTK_GRID(grid), seedLabel, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), b->seed, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), keyLabel, 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), b->key, 1, 1, 1, 1);
+    gtk_box_append(GTK_BOX(page), grid);
+
+    // Encrypt and Decrypt.
+    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_box_set_homogeneous(GTK_BOX(actions), TRUE);
+    b->encrypt = gtk_button_new_with_mnemonic("_Encrypt");
+    b->decrypt = gtk_button_new_with_mnemonic("_Decrypt");
+    gtk_widget_add_css_class(b->encrypt, "suggested-action");
+    g_signal_connect(b->encrypt, "clicked", G_CALLBACK(onEncrypt), b);
+    g_signal_connect(b->decrypt, "clicked", G_CALLBACK(onDecrypt), b);
+    gtk_box_append(GTK_BOX(actions), b->encrypt);
+    gtk_box_append(GTK_BOX(actions), b->decrypt);
+    gtk_box_append(GTK_BOX(page), actions);
+
+    // A spinner and one line of news.
+    GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    b->spinner = gtk_spinner_new();
+    gtk_widget_set_visible(b->spinner, FALSE);
+    gtk_widget_set_valign(b->spinner, GTK_ALIGN_START);
+    b->status = gtk_label_new(" ");
+    gtk_label_set_wrap(GTK_LABEL(b->status), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(b->status), 0);
+    gtk_widget_set_hexpand(b->status, TRUE);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(b->status), GTK_ACCESSIBLE_PROPERTY_LABEL, "Status", -1);
+    gtk_box_append(GTK_BOX(line), b->spinner);
+    gtk_box_append(GTK_BOX(line), b->status);
+    gtk_box_append(GTK_BOX(page), line);
+
+    if (b->ready != BILGE_OK) {
+        status(b, BAD, "Bilge's built-in character lists are broken. Please download Bilge again.");
+        gtk_widget_set_sensitive(b->encrypt, FALSE);
+        gtk_widget_set_sensitive(b->decrypt, FALSE);
+    }
+    gtk_widget_grab_focus(GTK_WIDGET(b->view));
+}
+
+static void onActivate(GtkApplication *app, Bilge *b) {
+    if (!b->window) buildWindow(app, b);
+    gtk_window_present(GTK_WINDOW(b->window));
+}
+
+static void onShutdown(GApplication *app, Bilge *b) {
+    (void)app;
+    if (b->window) clearCopied(b);
+    if (b->clearTimer) g_source_remove(b->clearTimer);
+    b->clearTimer = 0;
+    g_clear_object(&b->copied);
+}
+
+int main(int argc, char **argv) {
+    static Bilge bilge;
+    bilge.ready = bilge_init();
+
+#ifdef G_OS_WIN32
+    // GTK's settings schemas ship next to bilge.exe, in case any part of GTK
+    // reads its settings (without them, GTK stops the program).
+    char *base = g_win32_get_package_installation_directory_of_module(NULL);
+    char *schemas = g_build_filename(base, "share", "glib-2.0", "schemas", NULL);
+    g_setenv("GSETTINGS_SCHEMA_DIR", schemas, TRUE);
+    g_free(schemas);
+    g_free(base);
+#endif
+
+    GtkApplication *app = gtk_application_new(APP_ID, G_APPLICATION_NON_UNIQUE);
+    static const GActionEntry actions[] = {
+        {"about", onAbout, NULL, NULL, NULL, {0}},
+        {"quit", onQuit, NULL, NULL, NULL, {0}},
+    };
+    g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), &bilge);
+    static const char *quitKeys[] = {"<Control>q", NULL};
+    gtk_application_set_accels_for_action(app, "app.quit", quitKeys);
+    g_signal_connect(app, "activate", G_CALLBACK(onActivate), &bilge);
+    g_signal_connect(app, "shutdown", G_CALLBACK(onShutdown), &bilge);
+    int rc = g_application_run(G_APPLICATION(app), argc, argv);
+    g_object_unref(app);
+    return rc;
+}

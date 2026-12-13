@@ -1,27 +1,141 @@
-(As of v2.0.0, previous versions are not compatible from now on and vice versa.)
+# Bilge: Custom Text Encryption Tool
 
-INSTRUCTIONS:
+A small app that encrypts and decrypts text with a seed and a key, on Linux, Windows and Android. Written in C. The encrypted text is a single line that you can paste almost anywhere.
 
-Before running the executable of Bilge, first write whatever you want to be encrypted into the file 
-"text.txt" in the same directory with the executable.
+> [!WARNING]
+> **Bilge is a hobby project.** Its cipher is far stronger than Yabgu's, but no cryptographer has reviewed it. Don't use it to protect anything your safety depends on. See [Security](#security) for details.
 
-When you run the executable you will be greeted with a CLI menu.
+## Read this before you use it
 
-After choosing the encryption option, the program will ask you for a seed and a key.
+- **There is no password recovery.** You need the exact **seed and key** you used. If you forget either one, the text cannot be recovered.
+- **A wrong seed or key does not produce an error.** Decryption "succeeds" and gives you garbage. If this happens, you can undo it: encrypt the garbage again using the *same wrong* seed and key, and you get the encrypted text back. This only works if you remember exactly what you typed.
+- **The result replaces the text in the box.** Keep a copy of important text until you're used to how it works.
+- **Texts are not compatible** with the earlier Python versions of Bilge (v2 and before).
 
-While the seed can be both positive and negative integers, the key HAS TO BE a positive integer.
+## Download
 
-The sizes of the integers aren't a problem AS LONG AS YOU DON'T FORGET what you chose for your seed and key.
-(Obviously don't enter a hundred gazillion, as python has its limits.)
+Everything is on this repository's Releases page.
 
-After you enter the seed and the key you chose, the program will encrypt your text and write it back in the file "text.txt"
+- **Windows:** `bilge-windows-x86_64.zip`. Unzip it anywhere and run `bilge.exe` in the `Bilge` folder. Nothing gets installed. Windows may show a SmartScreen warning because the program is unsigned: choose "More info", then "Run anyway".
+- **Linux:** `bilge-linux-x86_64`. It needs GTK 4, which most desktops already have (otherwise: `sudo apt install libgtk-4-1` or `sudo dnf install gtk4`). Make it executable with `chmod +x bilge-linux-x86_64`, then run it. It was built on Ubuntu 24.04, so on older systems, build it from source instead.
+- **Android:** `bilge-android.apk`. See [android/README.md](android/README.md).
 
-When you want to decrypt your text, simply put it back into the file "text.txt" and before running the executable please don't forget to save the file "text.txt"
-!!! (!!! Because the program also encrypts every space and \n in the file "text.txt", you must always use Ctrl+A before you copy/paste !!!) !!!
+Every file is built from this source by GitHub Actions, with an attestation you can check: `gh attestation verify <file> --repo kyzenia/arc-bilge`.
 
-When decrypting, enter the seed and the key you had chosen for the encryption and the program will decrypt your text and write it back into the file "text.txt"
+## Build from source
 
-!!! ALWAYS CHECK THE SEED AND KEY YOU CHOSE BEFORE PROCEEDING, AS ANY TINY MISTAKE WILL BE CATASTROPHIC !!!
-!!! AND AGAIN, DON'T FORGET THAT ANY space AND \n YOU HAVE ENTERED IS IMPORTANT !!!
+You need a C compiler and GTK 4. The Argon2 code Bilge uses is included in `argon2/`.
 
-Thank you for your interest!
+```sh
+# Linux (Debian, Ubuntu)
+sudo apt install gcc pkg-config libgtk-4-dev
+sh build.sh                     # makes ./bilge
+
+# Linux (Fedora)
+sudo dnf install gcc pkgconf gtk4-devel
+sh build.sh
+```
+
+On Windows, install [MSYS2](https://www.msys2.org) and use its "MSYS2 UCRT64" shell:
+
+```sh
+pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-pkgconf zip
+sh build.sh                     # makes bilge.exe
+sh package-windows.sh           # makes dist/Bilge, a folder that runs on any Windows PC
+```
+
+## Usage
+
+1. Paste or type your text in the big box. (The Paste button replaces what's there.)
+2. Enter your seed and key:
+   - **The seed** is a whole number of any length, up to 4000 digits, optionally with a minus sign. Every digit counts, leading zeros too, so `0007` and `7` are different seeds.
+   - **The key** is numbers separated by dots, like `987.1.242.43.67`: up to 256 numbers of up to 18 digits each. Each number picks a table, so `2026` is a single table and `2.0.2.6` is four. Here leading zeros don't count, so `07` is the same as `7`.
+3. Press **Encrypt** or **Decrypt**. It takes about half a second, and the result replaces the text in the box.
+4. Press **Copy**, and paste the result wherever you like.
+
+Use **at least 20 random digits** across the seed and key. Short or predictable ones (birthdays, years, `1234`) can be found by trying them all.
+
+### Example
+
+With the seed `13526743148362` and the key `219.478.420.578`, the two lines
+
+```
+Merhaba Dünya!
+Nasılsın?
+```
+
+encrypt to this single line:
+
+```
+Ῥ줮黶뉚鿉풿㖳Ꞥ※ᗊ먦醏恪ꎇ혧烥៚蕿䍚圮ꝝ솫埏ᔏ撋
+```
+
+To get the text back, paste the encrypted line into the box, enter the same seed and key, and press Decrypt.
+
+### Text
+
+- Bilge supports 59,250 characters: every living script, symbols, emoji and more. If your text contains a character it doesn't support, it tells you which one, selects it in the box, and changes nothing.
+- The encrypted text is safe to paste into chat apps, mail and notes. Spaces and newlines around it are ignored when decrypting, but if anything inside it was changed, Bilge points at it and changes nothing.
+- You can encrypt several times in a row, with different seeds and keys, and then decrypt in reverse order.
+- Linux, Windows and Android all give the same encrypted text, so you can encrypt on one and decrypt on another.
+
+### Privacy
+
+- Bilge never uses the internet and never writes your text, seed or key to disk. It has no files and no saved settings.
+- The seed and key fields hide what you type (the eye button shows it), and hidden text can't be copied out of them.
+- There's no undo history and no emoji picker (GTK's picker saves the emoji you pick). On Linux, selecting text in the box doesn't offer it to other apps for middle-click pasting.
+- Plain text you copy from Bilge, and a seed or key you copy after showing it, is removed from the clipboard after 30 seconds, and when you close Bilge, unless you have copied something else since. On Windows it is also kept out of clipboard history (Win+V) and cloud sync. On Linux it carries the usual "password" mark, which some clipboard managers honor; KDE's clipboard can't read that mark from GTK apps, so it may keep a copy. Encrypted text stays on the clipboard, since it's meant to be shared.
+- Bilge wipes its own copies of the text, seed and key from memory after every run. The copies GTK keeps inside the text box can't be wiped, so they stay in memory until you close Bilge.
+
+## How it works
+
+1. **Stretching.** Argon2id turns the seed and key into 256 bits. It takes about half a second and 256 MB of memory on purpose, so every guess costs an attacker the same.
+2. **Shuffling.** Each character goes through the table of its key number, then through one of 100 second tables, picked by dice rolls drawn from the seed and key. The tables are shuffled by xoshiro256**, seeded through splitmix64.
+3. **Diffusion.** 35 rounds of shuffling and of chaining each character to its neighbours in both directions, through scrambled lookup tables. Changing a single character changes the whole result, both when encrypting and when decrypting.
+4. **Packing.** Characters that apps tend to change (spaces, accents, right-to-left letters, `*`, `_`, `~` and so on) are written as `※` followed by a safe character.
+
+On purpose, Bilge never checks whether a seed or key is right, because such a check would tell a guesser when they have found it.
+
+## Security
+
+Compared with Yabgu, Bilge has diffusion, memory-hard key stretching and a 256-bit state, and testing found no shortcut faster than guessing the seed and key. It still has real limits:
+
+- **It is only as strong as your seed and key.** Each guess costs about half a second on a normal computer, but short or predictable seeds and keys can still be found.
+- **The same text with the same seed and key always gives the same encrypted text,** and the length of the text shows.
+- **The Argon2id salt is fixed,** because a random one would break the undo trick above. So an attacker can precompute guesses for common seeds and keys once, for everyone.
+- **No authentication.** Nothing detects a wrong key or a modified text (on purpose, see above).
+- **Bilge can't protect text that is already elsewhere.** Wherever your plain text came from (a file, a chat, a backup) still has it. And like any app, Bilge can't hide from malware running on your computer.
+- **It is a hobby design.** It has been fuzzed and tested, but no cryptographer has reviewed it.
+
+If you need real protection, use a vetted tool such as [age](https://age-encryption.org), GnuPG, or a library like libsodium.
+
+## Tests
+
+`tests/run_tests.sh` builds a small test program around the engine (`tests/driver.c`), runs about 355 checks against it, and compares it with `tests/reference.py`, a separate Python model of the whole format. You need a C compiler, Python 3.13 (for its Unicode 15.1 data) and `pip install argon2-cffi`.
+
+```sh
+bash tests/run_tests.sh                       # about 6 minutes
+KDF_T=1 KDF_M=1024 bash tests/run_tests.sh    # with a tiny Argon2id setting: about 2 minutes
+```
+
+The character lists in `bilge_core.c` were generated by `gen_alphabets.py` and are frozen there. Running it with a Python that has different Unicode data changes them, and with them the format.
+
+## What's where
+
+- `bilge_core.c`, `bilge_core.h`: the engine (everything except the window), shared by every version.
+- `bilge_gui.c`: the window on Linux and Windows, made with GTK 4.
+- `android/`: the Android app.
+- `argon2/`: the Argon2 reference code.
+- `tests/`: the tests.
+
+## Credits
+
+- [Argon2](https://github.com/P-H-C/phc-winner-argon2) reference implementation (in `argon2/`) by Daniel Dinu, Dmitry Khovratovich, Jean-Philippe Aumasson and Samuel Neves, under CC0 1.0 or Apache 2.0. Argon2 was designed by Alex Biryukov, Daniel Dinu and Dmitry Khovratovich.
+- [xoshiro256**](https://prng.di.unimi.it/) by David Blackman and Sebastiano Vigna, and splitmix64 by Sebastiano Vigna, both public domain.
+- The window uses [GTK](https://gtk.org) (LGPL). The Windows download includes GTK and the libraries it uses, built by [MSYS2](https://www.msys2.org); their licenses are in its `licenses` folder.
+
+## License
+
+Released under the [MIT License](LICENSE). The `argon2/` folder and the libraries bundled in the Windows download keep their own licenses.
+
+Copyright (c) 2026 [kyzenia](https://github.com/kyzenia)
