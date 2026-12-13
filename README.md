@@ -1,6 +1,6 @@
 # Bilge: Custom Text Encryption Tool
 
-A small app that encrypts and decrypts text with a seed and a key, on Linux, Windows and Android. Written in C. The encrypted text is a single line that you can paste almost anywhere.
+A small app that encrypts and decrypts text with a seed and a key, on Linux, Windows, macOS and Android. Written in C. The encrypted text is a single line that you can paste almost anywhere.
 
 > [!WARNING]
 > **Bilge is a hobby project.** Its cipher is far stronger than Yabgu's, but no cryptographer has reviewed it. Don't use it to protect anything your safety depends on. See [Security](#security) for details.
@@ -18,9 +18,20 @@ Everything is on this repository's Releases page.
 
 - **Windows (10 or 11):** `bilge-windows-x86_64.exe`. It's a single file: save it anywhere and run it. Nothing gets installed and it needs no other files. Windows may show a SmartScreen warning because the program is unsigned: choose "More info", then "Run anyway".
 - **Linux:** `bilge-linux-x86_64`. It needs GTK 4, which most desktops already have (otherwise: `sudo apt install libgtk-4-1` or `sudo dnf install gtk4`). Make it executable with `chmod +x bilge-linux-x86_64`, then run it. It was built on Ubuntu 24.04, so on older systems, build it from source instead.
+- **macOS:** `bilge-macos.zip`. Open it to get `Bilge.app`, and move that to your Applications folder. It runs on macOS 11 (Big Sur) or newer, on Apple silicon and Intel Macs. See [Opening Bilge on a Mac](#opening-bilge-on-a-mac) below: macOS asks you to allow it once.
 - **Android:** `bilge-android.apk`. See [android/README.md](android/README.md).
 
 Every file is built from this source by GitHub Actions, with an attestation you can check: `gh attestation verify <file> --repo kyzenia/arc-bilge`.
+
+### Opening Bilge on a Mac
+
+Bilge isn't signed with a paid Apple developer account, so the first time you open it, macOS says it can't check it for malware. To open it anyway, once:
+
+1. Double-click `Bilge.app`. When macOS says it can't verify Bilge, click **Done** (not "Move to Trash").
+2. Open **System Settings** > **Privacy & Security**, scroll down to **Security**, and click **Open Anyway** next to the line about Bilge. (The button is there for about an hour after step 1.)
+3. Enter your Mac's password and click **Open**.
+
+From then on Bilge opens like any other app. A new version needs the same steps again. If you'd rather check what you're running, build it yourself (below): an app you build on your own Mac opens without these steps.
 
 ## Build from source
 
@@ -46,6 +57,12 @@ sh build.sh                     # makes bilge.exe, a single file that runs on it
 # Linux (Debian, Ubuntu), for Windows
 sudo apt install gcc-mingw-w64-x86-64
 CC=x86_64-w64-mingw32-gcc sh build.sh
+```
+
+On a Mac you only need Apple's command line tools (`xcode-select --install`), not GTK:
+
+```sh
+sh build-mac.sh                 # makes build/Bilge.app and dist/bilge-macos.zip
 ```
 
 ## Usage
@@ -81,15 +98,15 @@ To get the text back, paste the encrypted line into the box, enter the same seed
 - Bilge supports 59,250 characters: every living script, symbols, emoji and more. If your text contains a character it doesn't support, it tells you which one, selects it in the box, and changes nothing.
 - The encrypted text is safe to paste into chat apps, mail and notes. Spaces and newlines around it are ignored when decrypting, but if anything inside it was changed, Bilge points at it and changes nothing.
 - You can encrypt several times in a row, with different seeds and keys, and then decrypt in reverse order.
-- Linux, Windows and Android all give the same encrypted text, so you can encrypt on one and decrypt on another.
+- Linux, Windows, macOS and Android all give the same encrypted text, so you can encrypt on one and decrypt on another.
 
 ### Privacy
 
 - Bilge never uses the internet and never writes your text, seed or key to disk. It has no files and no saved settings.
 - The seed and key fields hide what you type (the eye button shows it), and hidden text can't be copied out of them.
-- There's no undo history. On Linux there's no emoji picker (GTK's picker saves the emoji you pick), and selecting text in the box doesn't offer it to other apps for middle-click pasting.
-- Plain text you copy from Bilge, and a seed or key you copy after showing it, is removed from the clipboard after 30 seconds, and when you close Bilge, unless you have copied something else since. On Windows it is also kept out of clipboard history (Win+V) and cloud sync. On Linux it carries the usual "password" mark, which some clipboard managers honor; KDE's clipboard can't read that mark from GTK apps, so it may keep a copy. Encrypted text stays on the clipboard, since it's meant to be shared.
-- Bilge wipes its own copies of the text, seed and key from memory after every run. The copies the text box keeps itself (GTK's on Linux, Windows' own on Windows) can't be wiped, so they stay in memory until you close Bilge.
+- There's no undo history. On Linux there's no emoji picker (GTK's picker saves the emoji you pick), and selecting text in the box doesn't offer it to other apps for middle-click pasting. On a Mac, spell checking, autocorrect, text predictions and Writing Tools are off in Bilge, and its right-click menu has no Share, Services, Look Up or Translate, so your text isn't sent anywhere.
+- Plain text you copy from Bilge, and a seed or key you copy after showing it, is removed from the clipboard after 30 seconds, and when you close Bilge, unless you have copied something else since. On Windows it is also kept out of clipboard history (Win+V) and cloud sync. On a Mac it stays on that Mac (no Universal Clipboard) and carries the "concealed" and "transient" marks that many Mac clipboard managers (Maccy, for one) use to skip passwords. On Linux it carries the usual "password" mark, which some clipboard managers honor; KDE's clipboard can't read that mark from GTK apps, so it may keep a copy. Encrypted text stays on the clipboard, since it's meant to be shared.
+- Bilge wipes its own copies of the text, seed and key from memory after every run. The copies the text box keeps itself (GTK's on Linux, Windows' own on Windows, AppKit's on a Mac) can't be wiped, so they stay in memory until you close Bilge.
 
 ## How it works
 
@@ -129,10 +146,11 @@ The character lists in `bilge_core.c` were generated by `gen_alphabets.py` and a
 - `bilge_core.c`, `bilge_core.h`: the engine (everything except the window), shared by every version.
 - `bilge_gui.c`: the window on Linux, made with GTK 4.
 - `bilge_win.c`, `bilge_win.rc`, `bilge_win.manifest`: the window on Windows, made with Windows' own controls, so Bilge for Windows is a single .exe.
+- `bilge_mac.m`: the window on macOS, made with AppKit (Objective-C). `build-mac.sh` builds `Bilge.app`.
 - `icons/`: the app icon (the same B as the Android app) and `make_icons.py`, which draws it.
 - `android/`: the Android app.
 - `argon2/`: the Argon2 reference code.
-- `tests/`: the tests.
+- `tests/`: the tests. `.github/workflows/macos.yml` also runs them on a Mac, and has the Mac app type the example above and check it gets the same encrypted line.
 
 ## Credits
 

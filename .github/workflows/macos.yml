@@ -1,0 +1,111 @@
+name: macos
+
+# Builds Bilge.app on one of GitHub's Macs and checks it:
+#   - the engine tests (tests/run_tests.sh), run on macOS
+#   - a test build of the app drives its own window (types the README's
+#     example, presses Encrypt and Decrypt) and must give the README's
+#     encrypted line, byte for byte; it also saves screenshots
+#   - the app is universal (Apple silicon + Intel) and its signature is sound
+# Runs on pull requests that touch the Mac app or the engine, and from
+# release.yml for releases (which then attaches bilge-macos.zip).
+on:
+  pull_request:
+    paths:
+      - 'bilge_mac.m'
+      - 'bilge_core.*'
+      - 'build-mac.sh'
+      - 'icons/bilge.icns'
+      - 'argon2/**'
+      - 'tests/**'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # Python 3.13 has the same Unicode data (15.1) as the frozen alphabet.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install Argon2 for the Python test model
+        run: pip install argon2-cffi
+
+      - name: Run the engine tests on macOS
+        run: CC=clang KDF_T=1 KDF_M=1024 bash tests/run_tests.sh
+
+      - name: Build the test app
+        run: sh build-mac.sh test
+
+      - name: Drive the test app (light and dark)
+        run: |
+          mkdir -p shots/light shots/dark
+          export BILGE_UI_TEST_SEED=13526743148362 BILGE_UI_TEST_KEY=219.478.420.578
+          export BILGE_UI_TEST_TEXT="$(printf 'Merhaba Dünya!\nNasılsın?')"
+          expected='Ῥ줮黶뉚鿉풿㖳Ꞥ※ᗊ먦醏恪ꎇ혧烥៚蕿䍚圮ꝝ솫埏ᔏ撋'
+          for look in light dark; do
+            if [ $look = dark ]; then export BILGE_UI_TEST_DARK=1; fi
+            BILGE_UI_TEST_DIR=shots/$look perl -e 'alarm 120; exec @ARGV' \
+              build/test/Bilge.app/Contents/MacOS/Bilge > out-$look.txt
+            cat out-$look.txt
+            grep -qxF "ENCRYPTED $expected" out-$look.txt
+            grep -qxF 'DECRYPTED Merhaba Dünya!\nNasılsın?' out-$look.txt
+            grep -qxF 'STATUS Encrypted.' out-$look.txt
+            grep -q '^BADKEY The key must be' out-$look.txt
+            grep -qxF 'MARKS 1 1' out-$look.txt
+            grep -qxF 'CLEARED 1' out-$look.txt
+            grep -qxF 'UNMARKED 1' out-$look.txt
+            ls shots/$look/encrypted.png shots/$look/empty.png
+          done
+          echo "The Mac app gives the README's encrypted line."
+
+      - name: Show crash reports
+        if: failure()
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/Bilge*; do [ -e "$f" ] && head -c 20000 "$f"; done
+          # Run it once more under the debugger, for a backtrace.
+          BILGE_UI_TEST_SEED=1 BILGE_UI_TEST_KEY=1 BILGE_UI_TEST_TEXT=x BILGE_UI_TEST_DIR=. perl -e 'alarm 120; exec @ARGV' \
+            lldb --batch -o run -k 'bt 40' -k quit -- build/test/Bilge.app/Contents/MacOS/Bilge || true
+
+      - name: Build the app
+        run: sh build-mac.sh
+
+      - name: Check the app
+        run: |
+          lipo -archs build/Bilge.app/Contents/MacOS/Bilge | tee archs.txt
+          grep -q arm64 archs.txt && grep -q x86_64 archs.txt
+          codesign --verify --deep --strict --verbose=2 build/Bilge.app
+          otool -L build/Bilge.app/Contents/MacOS/Bilge
+
+      - name: Upload the screenshots
+        uses: actions/upload-artifact@v7
+        with:
+          name: bilge-macos-screenshots
+          path: shots/
+          if-no-files-found: error
+
+      - name: Generate artifact attestation
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/bilge-macos.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: bilge-macos.zip
+          path: dist/bilge-macos.zip
+          if-no-files-found: error
