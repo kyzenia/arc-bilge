@@ -90,10 +90,6 @@ jobs:
           codesign --verify --deep --strict --verbose=2 build/Bilge.app
           otool -L build/Bilge.app/Contents/MacOS/Bilge
 
-      # TEMPORARY (remove before merging): the screenshots, in the log too.
-      - name: Print the screenshots
-        run: tar czf - shots | base64 | sed 's/^/SHOT /'
-
       - name: Upload the screenshots
         uses: actions/upload-artifact@v7
         with:
