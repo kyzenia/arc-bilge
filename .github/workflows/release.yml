@@ -44,6 +44,11 @@ jobs:
 
       - name: Install GTK 4
         run: |
+          # Bilge needs nothing from Microsoft's package server, and when that
+          # server is down "apt-get update" fails the whole job, so drop it.
+          for f in /etc/apt/sources.list.d/*; do
+            if grep -q packages.microsoft.com "$f"; then sudo rm -f "$f"; fi
+          done
           sudo apt-get update
           sudo apt-get install -y gcc pkg-config libgtk-4-dev
 
