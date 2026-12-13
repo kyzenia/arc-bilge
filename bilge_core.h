@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BILGE_VERSION "3.0.0"
+#define BILGE_VERSION "3.0.2"   // app version only; the text format stays v3 (see BILGE_KDF_SALT)
 #define BILGE_MAX_SEED_DIGITS 4000
 #define BILGE_MAX_KEY_PARTS 256
 #define BILGE_MAX_PART_DIGITS 18
