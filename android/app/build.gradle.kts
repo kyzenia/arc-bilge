@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.kyzenia.bilge"
         minSdk = 24             // Android 7.0
         targetSdk = 37
-        versionCode = 3
-        versionName = "3.0.3"   // app version; texts stay in the frozen v3 format
+        versionCode = 4
+        versionName = "3.0.4"   // app version; texts stay in the frozen v3 format
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
