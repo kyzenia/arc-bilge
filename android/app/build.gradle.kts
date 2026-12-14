@@ -14,7 +14,7 @@ android {
         minSdk = 24             // Android 7.0
         targetSdk = 37
         versionCode = 4
-        versionName = "3.0.4"   // app version; texts stay in the frozen v3 format
+        versionName = "3.0.5"   // app version; texts stay in the frozen v3 format
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
