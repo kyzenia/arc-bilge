@@ -42,7 +42,7 @@ if [ -n "$windows" ]; then
     # -mwindows: no console window next to it; -static: no DLLs next to it.
     $cc -O2 -s -Wall -Wextra $EXTRA -municode -mwindows -static -DARGON2_NO_THREADS -I. -Iargon2 \
         -o "$out" bilge_win.c bilge_core.c "$tmp/resources.o" $argon2 \
-        -lcomctl32 -lshell32 -ldwmapi -luxtheme -lgdiplus -lgdi32 -luser32 -ladvapi32
+        -lcomctl32 -lshell32 -lgdi32 -luser32 -ladvapi32
 else
     out=${OUT:-bilge}
     pc=${PKG_CONFIG:-pkg-config}
